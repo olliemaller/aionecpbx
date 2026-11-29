@@ -1,3 +1,10 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/olliemaller/aionecpbx/main/images/banner-dark.png">
+    <img src="https://raw.githubusercontent.com/olliemaller/aionecpbx/main/images/banner.png" alt="aionecpbx" width="100%">
+  </picture>
+</p>
+
 # aionecpbx
 
 [![PyPI](https://img.shields.io/pypi/v/aionecpbx?style=for-the-badge&color=FFFFFF&labelColor=000000)](https://pypi.org/project/aionecpbx/)
