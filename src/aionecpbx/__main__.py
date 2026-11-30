@@ -3,8 +3,8 @@
 Examples::
 
     aionecpbx parse "IC 0001 10:00 001 00:01:00 103 0491570156"
-    aionecpbx listen 192.0.2.10
-    aionecpbx ami 192.0.2.20 --username homeassistant --secret ...
+    aionecpbx listen 192.168.1.10
+    aionecpbx ami 192.168.1.20 --username homeassistant --secret ...
 """
 
 from __future__ import annotations

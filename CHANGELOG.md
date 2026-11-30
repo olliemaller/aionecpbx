@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.4
+
+Released 30 November 2026.
+
+- Docs and the command-line help use generic example addresses (192.168.1.x).
+- README: new logo and light/dark banner; licence file copyright lines fixed. No code changes.
+
 ## 0.2.3
 
 - New `on_dnd(extension, on)` callback on `AmiClient`. FreePBX sets the hint
