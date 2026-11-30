@@ -53,7 +53,7 @@ def on_line(line: str) -> None:
 
 
 async def main() -> None:
-    client = SmdrClient("192.0.2.10", 4001, on_line)
+    client = SmdrClient("192.168.1.10", 4001, on_line)
     client.start()
     await asyncio.sleep(3600)
     await client.stop()
@@ -71,7 +71,7 @@ To check an address and port before you start the client, for example in a setup
 ```python
 from aionecpbx import async_probe
 
-await async_probe("192.0.2.10", 4001)  # raises OSError or TimeoutError if it can't connect
+await async_probe("192.168.1.10", 4001)  # raises OSError or TimeoutError if it can't connect
 ```
 
 `async_probe` opens a connection and closes it again. The phone system only lets one program hold the SMDR port, so don't probe while your own client is connected: the probe either fails or takes the port for a moment.
@@ -88,7 +88,7 @@ def on_change(call: LiveCall, what: str) -> None:
     print(what, call.caller_number, call.caller_name, call.extension)  # ringing / answered / ended
 
 
-client = AmiClient("192.0.2.20", 5038, "homeassistant", "secret", on_change)
+client = AmiClient("192.168.1.20", 5038, "homeassistant", "secret", on_change)
 client.start()
 ...
 await client.set_dnd("103", True)
@@ -108,7 +108,7 @@ def on_auth_failed(message: str) -> None:
 
 
 client = AmiClient(
-    "192.0.2.20",
+    "192.168.1.20",
     5038,
     "homeassistant",
     "secret",
@@ -123,8 +123,8 @@ client = AmiClient(
 
 ```bash
 aionecpbx parse "IC 0001  10:00  001   00:01:00  103   0491570156   0:08"
-aionecpbx listen 192.0.2.10            # print each call as JSON as it ends
-aionecpbx ami 192.0.2.20 --username homeassistant --secret ...
+aionecpbx listen 192.168.1.10            # print each call as JSON as it ends
+aionecpbx ami 192.168.1.20 --username homeassistant --secret ...
 ```
 
 ## Development
