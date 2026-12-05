@@ -63,6 +63,13 @@ def parse_message(block: str) -> dict[str, str]:
     return out
 
 
+def _field(value: str) -> str:
+    """A header value; a line break would let it start another AMI action."""
+    if "\r" in value or "\n" in value:
+        raise ValueError("line breaks are not allowed in an Asterisk manager field")
+    return value
+
+
 def _clean(value: str | None) -> str | None:
     if not value or value in ("<unknown>", "unknown", "s"):
         return None
@@ -196,10 +203,11 @@ class AmiClient:
         """Send an action and wait for its response."""
         if self._writer is None:
             raise ConnectionError("not connected to the Asterisk manager")
+        fields = {key: _field(value) for key, value in fields.items()}
         action_id = f"ha{next(self._ids)}"
         future: asyncio.Future[dict[str, str]] = asyncio.get_running_loop().create_future()
         self._pending[action_id] = future
-        lines = [f"Action: {name}", f"ActionID: {action_id}"]
+        lines = [f"Action: {_field(name)}", f"ActionID: {action_id}"]
         lines += [f"{key}: {value}" for key, value in fields.items()]
         self._writer.write(("\r\n".join(lines) + "\r\n\r\n").encode())
         await self._writer.drain()
@@ -351,6 +359,8 @@ class AmiClient:
 
 async def async_test_login(host: str, port: int, username: str, secret: str) -> None:
     """Log in once and out again. Raises OSError/TimeoutError or AmiAuthError."""
+    if any(ch in username + secret for ch in "\r\n"):
+        raise AmiAuthError("line breaks are not allowed in the user name or password")
     reader, writer = await asyncio.wait_for(asyncio.open_connection(host, port), _TIMEOUT)
     try:
         await asyncio.wait_for(reader.readline(), _TIMEOUT)  # banner

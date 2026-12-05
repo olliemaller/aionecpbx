@@ -168,6 +168,19 @@ async def test_test_login(fake: FakeAmi) -> None:
         await async_test_login("127.0.0.1", fake.port, "ha", "nope")
     with pytest.raises(OSError):
         await async_test_login("127.0.0.1", 1, "ha", "s3cret")
+    with pytest.raises(AmiAuthError):
+        await async_test_login("127.0.0.1", fake.port, "ha", "x\r\nAction: Originate")
+
+
+async def test_line_breaks_in_fields_are_refused(fake: FakeAmi) -> None:
+    client = AmiClient("127.0.0.1", fake.port, "ha", "s3cret", lambda _c, _w: None)
+    client.start()
+    await wait_for(lambda: client.connected)
+    with pytest.raises(ValueError, match="line breaks"):
+        await client.set_dnd("101\r\nAction: Originate", True)
+    assert not client._pending
+    assert await client.get_dnd("101") in (True, False)  # still works after the refusal
+    await client.stop()
 
 
 async def test_line_over_64_kib_reconnects(fake: FakeAmi, caplog: pytest.LogCaptureFixture) -> None:
