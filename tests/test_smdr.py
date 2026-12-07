@@ -17,7 +17,7 @@ from aionecpbx.smdr import (
 )
 
 NOW = datetime(2026, 11, 10, 18, 30)
-EXTS = {"101": "Rumpus", "103": "Oliver", "104": "Family", "106": "Jordan"}
+EXTS = {"101": "Study", "103": "Kitchen", "104": "Family", "106": "Jordan"}
 BOOK = {"0491570156": "Alex", "0491570157": "Sam"}
 
 
@@ -47,7 +47,7 @@ def test_outgoing_table_2_11_layout() -> None:
     assert rec.duration == 155
     assert rec.trunk == "001"
     assert rec.station == "103"
-    assert rec.station_name == "Oliver"
+    assert rec.station_name == "Kitchen"
     assert rec.number == "0491570156"
     assert rec.caller_name == "Alex"
     assert rec.cost == "$0,000"
@@ -148,11 +148,11 @@ def test_numbers_and_names() -> None:
 
 
 def test_mapping_round_trip() -> None:
-    text = "101: Rumpus\n103 = Oliver\n0491 570 156: Alex, 105: Spare Room"
+    text = "101: Study\n103 = Kitchen\n0491 570 156: Alex, 105: Spare Room"
     mapping = parse_mapping(text)
     assert mapping == {
-        "101": "Rumpus",
-        "103": "Oliver",
+        "101": "Study",
+        "103": "Kitchen",
         "0491570156": "Alex",
         "105": "Spare Room",
     }
