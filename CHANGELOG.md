@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.2.5
+
+Released 7 December 2026. Security fix.
+
+- `AmiClient` refuses an action whose field values contain a line break
+  (carriage return or line feed), so a value can't add extra AMI headers or
+  actions.
+- The release workflow pins the PyPI publish action to a commit and gives the
+  workflow token read-only access by default.
+- Tests use made-up extension names.
+
 ## 0.2.4
 
 Released 30 November 2026.
