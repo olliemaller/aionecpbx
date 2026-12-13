@@ -40,7 +40,7 @@ from .smdr import (
     redact_line,
 )
 
-__version__ = "0.2.5"
+__version__ = "0.3.0"
 
 __all__ = [
     "DATE_AUTO",
