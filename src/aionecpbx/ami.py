@@ -123,7 +123,9 @@ class AmiClient:
         self._pending: dict[str, asyncio.Future[dict[str, str]]] = {}
         self._auth_failed = False
         self._auth_retried = False
-        self._outgoing: set[str] = set()  # Linkedids of calls a phone here made
+        # Linkedids of calls a phone here made. shortcut: an id whose Hangup is missed
+        # stays until the next reconnect; add an expiry if that ever grows large.
+        self._outgoing: set[str] = set()
         self._expiry: dict[str, asyncio.TimerHandle] = {}
 
     # ── lifecycle ──────────────────────────────────────────────────────────
