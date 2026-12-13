@@ -1,5 +1,38 @@
 # Changelog
 
+## 0.3.0
+
+Bug, privacy and reliability fixes from a code audit.
+
+- SMDR: a call whose caller or extension name holds a column title (for
+  example "PETROL STATION") is no longer skipped as a header. A header now
+  needs at least two column titles.
+- SMDR: a masked number ("0412XXXXXX") only takes a phonebook name when the
+  visible digits lead to exactly one name.
+- SMDR: a start time printed with seconds is no longer read as the duration.
+- SMDR: LOST and ABANDON only count as missed-call flags after the last time
+  column, so a name such as "LOST DOGS HOME" doesn't mark a call as missed.
+- `parse_mapping` keeps a comma inside a name ("Smith, Sam"); a comma or
+  semicolon only starts a new pair when a number and a colon follow.
+- New `redact_line()` hides digits after the first four and names in a call-log
+  line. The SMDR debug log now uses it, so it no longer holds full numbers or
+  names.
+- AMI: TCP keepalive plus a `Ping` every 60 seconds. A FreePBX that stops
+  answering is noticed, `connected` goes false and the client reconnects.
+- AMI: calls dialled from FreePBX's own phones (a PJSIP, SIP or IAX2 channel in
+  context `from-internal`) are no longer reported as ringing. Local channels,
+  such as a transfer ringing a phone, still are.
+- AMI: `set_dnd` also sets FreePBX's `Custom:DND<ext>` hint, as `*76` does, so
+  phone lamps follow. This needs write "call" on the manager user; without it
+  only AstDB changes, as before.
+- AMI: `set_dnd(..., False)` raises when FreePBX refuses, except when the key
+  was already gone. `action()` refuses everything but Login until logged in.
+- AMI: a rejected login is tried once more after 60 seconds (FreePBX may be
+  reloading `manager.conf`) before the client gives up.
+- AMI: optional `ssl=` context on `AmiClient` and `async_test_login` for
+  Asterisk's manager over TLS (usually port 5039).
+- CI: actions pinned to commits; Dependabot for actions and pip.
+
 ## 0.2.5
 
 Released 7 December 2026. Security fix.

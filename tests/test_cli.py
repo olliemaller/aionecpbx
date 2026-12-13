@@ -50,9 +50,14 @@ async def test_listen_prints_calls(capsys: pytest.CaptureFixture[str]) -> None:
     assert json.loads(lines[1])["record"] is False
 
 
-async def test_ami_wrong_secret(capsys: pytest.CaptureFixture[str]) -> None:
+async def test_ami_wrong_secret(
+    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
     from aionecpbx import AmiAuthError
     from aionecpbx.__main__ import _ami
+    import aionecpbx.ami as ami_module
+
+    monkeypatch.setattr(ami_module, "AUTH_RETRY", 0.05)
 
     from .fakes import FakeAmi
 

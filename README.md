@@ -78,7 +78,7 @@ await async_probe("192.168.1.10", 4001)  # raises OSError or TimeoutError if it 
 
 ## Live calls (FreePBX)
 
-In FreePBX, **Settings > Asterisk Manager Users > Add Manager**: permit your address, and give it at least read `call` and `system`, and write `system` for do-not-disturb.
+In FreePBX, **Settings > Asterisk Manager Users > Add Manager**: permit your address, and give it at least read `call` and `system`, and write `system` for do-not-disturb. Write `call` is optional: it lets `set_dnd` also set FreePBX's do-not-disturb hint, so phone lamps follow. Pass `ssl=` (an `ssl.SSLContext`) to use the manager's TLS port, usually 5039.
 
 ```python
 from aionecpbx import AmiClient, LiveCall
