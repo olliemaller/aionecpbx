@@ -19,8 +19,9 @@ Bug, privacy and reliability fixes from a code audit.
   names.
 - AMI: TCP keepalive plus a `Ping` every 60 seconds. A FreePBX that stops
   answering is noticed, `connected` goes false and the client reconnects.
-- AMI: calls dialled from FreePBX's own phones (context `from-internal`) are no
-  longer reported as ringing.
+- AMI: calls dialled from FreePBX's own phones (a PJSIP, SIP or IAX2 channel in
+  context `from-internal`) are no longer reported as ringing. Local channels,
+  such as a transfer ringing a phone, still are.
 - AMI: `set_dnd` also sets FreePBX's `Custom:DND<ext>` hint, as `*76` does, so
   phone lamps follow. This needs write "call" on the manager user; without it
   only AstDB changes, as before.

@@ -38,9 +38,12 @@ PING_INTERVAL = 60
 #: A rejected login is tried once more after this many seconds (FreePBX may be
 #: reloading manager.conf) before the client gives up and asks for new details.
 AUTH_RETRY = 60
-#: Channels in this context are FreePBX's own phones dialling: their calls are
-#: going out (or internal), not coming in.
+#: A phone channel in this context is one of FreePBX's own phones dialling: its
+#: call is going out (or internal), not coming in.
 OUTBOUND_CONTEXTS = frozenset({"from-internal"})
+#: Only real phones count. A Local/ channel in from-internal is FreePBX ringing a
+#: phone for someone else (a transfer or ring group) and carries the real caller.
+PHONE_CHANNELS = ("PJSIP/", "SIP/", "IAX2/")
 #: A call still ringing after this many seconds is dropped: its Hangup was missed.
 RINGING_MAX_AGE = 600
 
@@ -314,7 +317,9 @@ class AmiClient:
             if call is None:
                 if event == "Newchannel" and msg.get("ChannelStateDesc") not in ("Ring", "Ringing"):
                     return  # an outgoing leg or a local channel, not a call coming in
-                if msg.get("Context") in OUTBOUND_CONTEXTS:
+                if msg.get("Context") in OUTBOUND_CONTEXTS and msg.get("Channel", "").startswith(
+                    PHONE_CHANNELS
+                ):
                     self._outgoing.add(uid)  # a phone here dialling, not a call coming in
                     return
                 call = self.calls[uid] = LiveCall(uid)

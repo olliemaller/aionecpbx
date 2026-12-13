@@ -275,7 +275,7 @@ async def test_outgoing_call_from_an_extension_is_not_ringing(fake: FakeAmi) -> 
         ChannelStateDesc="Ring",
         Context="from-internal",
         CallerIDNum="101",
-        Exten="0400000000",
+        Exten="0491570157",
     )
     await fake.event(
         Event="Newchannel",
@@ -294,7 +294,7 @@ async def test_outgoing_call_from_an_extension_is_not_ringing(fake: FakeAmi) -> 
         CallerIDNum="101",
         DestUniqueid="11",
         DestLinkedid="10",
-        DialString="0400000000@trunk",
+        DialString="0491570157@trunk",
     )
     await fake.event(Event="Newstate", Uniqueid="11", Linkedid="10", ChannelStateDesc="Ringing")
     await fake.event(Event="Newstate", Uniqueid="11", Linkedid="10", ChannelStateDesc="Up")
@@ -307,7 +307,7 @@ async def test_outgoing_call_from_an_extension_is_not_ringing(fake: FakeAmi) -> 
         Linkedid="20",
         ChannelStateDesc="Ring",
         Context="from-trunk",
-        CallerIDNum="0400000000",
+        CallerIDNum="0491570157",
     )
     await wait_for(lambda: len(client.ringing) == 1)
     assert changes == [LIVE_RINGING]
@@ -383,3 +383,24 @@ async def test_tls_context_is_passed_on(monkeypatch: pytest.MonkeyPatch) -> None
     await wait_for(lambda: len(seen) == 2)
     await client.stop()
     assert seen == [context, context]
+
+
+async def test_local_transfer_ring_in_from_internal_still_rings(fake: FakeAmi) -> None:
+    """A transfer that rings a house phone through Local/<ext>@from-internal is
+    a call coming in, with the real caller's number."""
+    client = AmiClient("127.0.0.1", fake.port, "ha", "s3cret", lambda _c, _w: None)
+    client.start()
+    await wait_for(lambda: client.connected)
+    await fake.event(
+        Event="Newchannel",
+        Channel="Local/103@from-internal-00000001;2",
+        Uniqueid="30",
+        Linkedid="30",
+        ChannelStateDesc="Ring",
+        Context="from-internal",
+        CallerIDNum="0491570156",
+        Exten="103",
+    )
+    await wait_for(lambda: len(client.ringing) == 1)
+    assert client.ringing[0].caller_number == "0491570156"
+    await client.stop()
