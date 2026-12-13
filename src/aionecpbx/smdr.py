@@ -54,13 +54,17 @@ DATE_MDY = "mdy"
 DATE_ORDERS = (DATE_AUTO, DATE_DMY, DATE_MDY)
 
 _MISSED_FLAGS = ("NO ANSWER", "NOANSWER", "ABANDON", "UNANSWERED", "LOST")
+# Ordinary words that are also caller names ("LOST DOGS HOME"): only read as a
+# flag after the last time or duration column, where the PBX prints it.
+_LATE_FLAGS = ("ABANDON", "LOST")
+_RE_CLOCK = re.compile(r"\d{1,3}:\d{2}(?::\d{2})?")
 # Whole words only: a caller ID name such as "BLOSTON" must not mark a call as missed.
 _RE_MISSED = {
     flag: re.compile(rf"(?<![A-Za-z]){re.escape(flag)}(?![A-Za-z])", re.IGNORECASE)
     for flag in _MISSED_FLAGS
 }
 
-_HEADER_WORDS = ("CLSS", "STATION", "DURATION", "DIALLED", "DIALED")
+_HEADER_WORDS = frozenset({"CLSS", "STATION", "DURATION", "DIALLED", "DIALED"})
 _SUMMARY_WORDS = ("TOTAL", "SUMMARY", "DAILY", "WEEKLY", "MONTHLY", "PAGE")
 
 _RE_DURATION = re.compile(r"(?<![\d:])(\d{1,2}):(\d{2}):(\d{2})(?![\d:])")
@@ -123,7 +127,9 @@ def is_record_line(line: str) -> bool:
     if len(text) < 8:
         return False
     upper = text.upper()
-    if any(word in upper for word in _HEADER_WORDS):
+    # A header has several column titles; a caller or extension name such as
+    # "PETROL STATION" can hold one.
+    if len(set(re.findall(r"[A-Z]+", upper)) & _HEADER_WORDS) >= 2:
         return False
     if any(upper.startswith(word) for word in _SUMMARY_WORDS):
         return False
@@ -157,21 +163,32 @@ def parse_line(
     work = raw
 
     for flag, pattern in _RE_MISSED.items():
-        if pattern.search(work):
+        at = 0
+        if flag in _LATE_FLAGS:
+            at = max((m.end() for m in _RE_CLOCK.finditer(work)), default=0)
+        if pattern.search(work, at):
             rec.flags.append(flag.replace(" ", "_").lower())
             rec.answered = False
-            work = pattern.sub(" ", work)
+            work = work[:at] + pattern.sub(" ", work[at:])
 
     cost = _RE_COST.search(work)
     if cost:
         rec.cost = cost.group(0).replace(" ", "")
         work = work[: cost.start()] + " " + work[cost.end() :]
 
-    # Duration (H:MM:SS) comes before any ring time (M:SS).
-    dur = _RE_DURATION.search(work)
-    if dur:
+    # Duration (H:MM:SS) comes before any ring time (M:SS). With two H:MM:SS
+    # values the first is a start time printed with seconds.
+    durs = list(_RE_DURATION.finditer(work))
+    start_seconds = 0
+    if durs:
+        dur = durs[-1]
         rec.duration = _seconds(*dur.groups())
         work = work[: dur.start()] + " " + work[dur.end() :]
+        if len(durs) > 1:
+            first = durs[0]
+            start_seconds = min(int(first.group(3)), 59)
+            hh_mm = f"{first.group(1)}:{first.group(2)}"
+            work = work[: first.start()] + f" {hh_mm} " + work[first.end() :]
 
     # Class code: first alphabetic token in the first two tokens.
     tokens = work.split()
@@ -187,7 +204,7 @@ def parse_line(
     tm = _RE_TIME.search(work)
     call_time: time | None = None
     if tm:
-        call_time = time(int(tm.group(1)), int(tm.group(2)))
+        call_time = time(int(tm.group(1)), int(tm.group(2)), start_seconds)
         work = work[: tm.start()] + " " + work[tm.end() :]
     dt = _RE_DATE.search(work)
     call_date: date | None = None
@@ -299,22 +316,34 @@ def normalise_number(number: str) -> str:
 
 
 def lookup_name(number: str, phonebook: dict[str, str]) -> str | None:
-    """Find a name for a number. Masked numbers (ending in X) match on the prefix."""
+    """Find a name for a number. A masked number (ending in X) matches on the
+    prefix, but only when that prefix leads to exactly one name."""
     if not number:
         return None
     target = normalise_number(number.rstrip("Xx"))
-    masked = number.upper().endswith("X")
-    for book_number, name in phonebook.items():
-        candidate = normalise_number(book_number)
-        if candidate == target or (masked and target and candidate.startswith(target)):
-            return name
-    return None
+    if not number.upper().endswith("X"):
+        for book_number, name in phonebook.items():
+            if normalise_number(book_number) == target:
+                return name
+        return None
+    if not target:
+        return None
+    names = {
+        name
+        for book_number, name in phonebook.items()
+        if normalise_number(book_number).startswith(target)
+    }
+    return names.pop() if len(names) == 1 else None
 
 
 def parse_mapping(text: str) -> dict[str, str]:
-    """Parse 'key: value' or 'key=value' lines (or comma separated) into a dict."""
+    """Parse 'key: value' or 'key=value' lines (or comma separated) into a dict.
+
+    A comma or semicolon only starts a new pair when a number and a colon or
+    equals sign follow it, so a name such as "Smith, Sam" stays whole.
+    """
     result: dict[str, str] = {}
-    for part in re.split(r"[\n,;]+", text or ""):
+    for part in re.split(r"\n|[,;](?=\s*\+?[\d ]+[:=])", text or ""):
         if not part.strip():
             continue
         key, sep, value = _split_pair(part)

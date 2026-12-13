@@ -142,7 +142,7 @@ def test_numbers_and_names() -> None:
     assert normalise_number("+61 491 570 156") == "0491570156"
     assert normalise_number("61491570156") == "0491570156"
     assert lookup_name("0491570156", BOOK) == "Alex"
-    assert lookup_name("049157015X", BOOK) == "Alex"
+    assert lookup_name("049157015X", BOOK) is None  # matches both entries
     assert lookup_name("0400000000", BOOK) is None
     assert lookup_name("", BOOK) is None
 
@@ -254,3 +254,51 @@ def test_number_is_removed_at_its_own_place_only() -> None:
     assert record is not None
     assert record.number == "10345"
     assert record.station is None  # the number is not read again as an extension
+
+
+@pytest.mark.parametrize(
+    "name", ["PETROL STATION", "STATIONERY", "CLSS ACT", "DURATION GYM", "DIALLED IN"]
+)
+def test_header_word_inside_a_call_is_not_a_header(name: str) -> None:
+    """A caller or extension name holding one header word is still a call."""
+    line = f"29 {name} 08:29 22/04 017 226xxxxx 0:19 NO ANSWER"
+    assert is_record_line(line)
+    rec = parse_line(line, now=NOW)
+    assert rec is not None
+    assert rec.missed
+
+
+def test_masked_number_needs_a_unique_phonebook_match() -> None:
+    book = {"0412000001": "Alex", "0412000002": "Sam", "0499000000": "Jordan"}
+    assert lookup_name("0412XXXXXX", book) is None  # two entries share the prefix
+    assert lookup_name("0499XXXXXX", book) == "Jordan"
+    assert lookup_name("0412000001", book) == "Alex"
+
+
+def test_start_time_with_seconds_is_not_the_duration() -> None:
+    line = "OG 0001  18:12:05  001   00:02:35  103   0400000000"
+    rec = parse_line(line, extensions=EXTS, now=NOW)
+    assert rec is not None
+    assert rec.duration == 155
+    assert rec.start == datetime(2026, 11, 10, 18, 12, 5)
+    assert rec.station == "103"
+
+
+@pytest.mark.parametrize("name", ["LOST DOGS HOME", "ABANDON SHIP CAFE"])
+def test_missed_word_in_a_name_before_the_times(name: str) -> None:
+    line = f"29 {name}  08:29 22/04 017   226xxxxx   0:19"
+    rec = parse_line(line, now=NOW)
+    assert rec is not None
+    assert rec.answered
+    assert rec.flags == []
+
+
+def test_phonebook_name_with_a_comma() -> None:
+    assert parse_mapping("0400000000: Smith, Sam\n101: Study") == {
+        "0400000000": "Smith, Sam",
+        "101": "Study",
+    }
+    assert parse_mapping("0400000000: Smith, Sam, 101: Study") == {
+        "0400000000": "Smith, Sam",
+        "101": "Study",
+    }
