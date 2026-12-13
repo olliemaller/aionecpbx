@@ -37,6 +37,7 @@ from .smdr import (
     normalise_number,
     parse_line,
     parse_mapping,
+    redact_line,
 )
 
 __version__ = "0.2.5"
@@ -70,4 +71,5 @@ __all__ = [
     "parse_line",
     "parse_mapping",
     "parse_message",
+    "redact_line",
 ]

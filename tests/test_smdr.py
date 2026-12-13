@@ -302,3 +302,13 @@ def test_phonebook_name_with_a_comma() -> None:
         "0400000000": "Smith, Sam",
         "101": "Study",
     }
+
+
+def test_redact_line_hides_numbers_and_names() -> None:
+    from aionecpbx import redact_line
+
+    line = "29 PIN  08:29 22/04 017  0400 000 000  SAM JONES  104  0:19  NO ANSWER"
+    hidden = "29 PIN  08:29 22/04 017  0400 xxx xxx  *** *****  104  0:19  NO ANSWER"
+    assert redact_line(line) == hidden
+    assert redact_line("IC  226xxxxx  BOB") == "IC  226xxxxx  ***"
+    assert redact_line(None) is None

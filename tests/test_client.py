@@ -154,3 +154,21 @@ async def test_failing_line_callback_does_not_log_the_line(
         await wait_for(lambda: "Error handling an SMDR line" in caplog.text)
     assert "0491570156" not in caplog.text
     await client.stop()
+
+
+async def test_debug_log_hides_numbers_and_names(
+    pbx: FakePbx, caplog: pytest.LogCaptureFixture
+) -> None:
+    import logging
+
+    caplog.set_level(logging.DEBUG, logger="aionecpbx")
+    got: list[str] = []
+    client = SmdrClient("127.0.0.1", pbx.port, got.append)
+    client.start()
+    await pbx.connected.wait()
+    await pbx.send("IC 0001  10:00  001   00:01:00  103   0400000000 SAM JONES  0:08\n")
+    await wait_for(lambda: bool(got))
+    await client.stop()
+    assert "0400000000" not in caplog.text
+    assert "SAM" not in caplog.text
+    assert "0400xxxxxx" in caplog.text

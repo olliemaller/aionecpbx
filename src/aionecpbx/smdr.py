@@ -307,6 +307,42 @@ def _pick_date(
     return best
 
 
+# Words an SMDR line may hold that are not names: kept by ``redact_line``.
+_PLAIN_WORDS = (
+    frozenset(_CLASS_DIRECTIONS)
+    | {word for flag in _MISSED_FLAGS for word in flag.split()}
+    | _HEADER_WORDS
+    | frozenset(_SUMMARY_WORDS)
+)
+_RE_PHONE = re.compile(r"(?<![\d:])\+?\d(?:[ -]?\d){5,}(?![\d:])")
+_RE_WORD = re.compile(r"\b[A-Za-z]{3,}\b")
+
+
+def redact_line(text: str | None) -> str | None:
+    """A call-log line safe to log or share: digits of numbers after the first
+    four become x, and names (words of 3+ letters other than class codes and
+    flags) become asterisks. Times and the column layout are kept."""
+    if text is None:
+        return None
+
+    def hide_digits(match: re.Match[str]) -> str:
+        seen = 0
+        out = []
+        for char in match.group(0):
+            if char.isdigit():
+                seen += 1
+                char = char if seen <= 4 else "x"
+            out.append(char)
+        return "".join(out)
+
+    def hide_word(match: re.Match[str]) -> str:
+        word = match.group(0)
+        keep = word.upper() in _PLAIN_WORDS or set(word.upper()) == {"X"}  # hidden digits
+        return word if keep else "*" * len(word)
+
+    return _RE_WORD.sub(hide_word, _RE_PHONE.sub(hide_digits, text))
+
+
 def normalise_number(number: str) -> str:
     """Digits only, with +61 turned into a leading 0."""
     digits = re.sub(r"[^\d]", "", number)

@@ -8,6 +8,8 @@ import contextlib
 import logging
 import socket
 
+from .smdr import redact_line
+
 _LOGGER = logging.getLogger(__name__)
 
 #: SMDR output port on Australian SL2100s (Program 10-20, type 5).
@@ -181,7 +183,7 @@ class SmdrClient:
         if not line.strip():
             return
         self.lines_received += 1
-        _LOGGER.debug("SMDR line: %r", line)
+        _LOGGER.debug("SMDR line: %r", redact_line(line))
         try:
             result = self._on_line(line)
             if asyncio.iscoroutine(result):
