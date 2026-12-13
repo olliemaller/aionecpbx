@@ -64,6 +64,22 @@ asyncio.run(main())
 
 A record is only written when a call **ends**. For calls as they ring, use FreePBX below.
 
+A few things `parse_line` is careful about:
+
+- **Headers.** The phone system prints column-title lines now and then. A line counts as a header, and returns `None`, only when it holds at least two column titles, so a call from "PETROL STATION" isn't thrown away.
+- **Masked numbers.** Some lines show the number partly hidden, such as `0491XXXXXX`. It only takes a phonebook name when the visible digits lead to exactly one entry; otherwise the call has no name rather than the wrong one.
+
+To log or share a call-log line without the numbers and names in it, use `redact_line()`. It keeps the first four digits of a number and the layout, and hides the rest:
+
+```python
+from aionecpbx import redact_line
+
+redact_line("IC 0001  10:00  001   00:01:00  103   0491570156   0:08")
+# 'IC 0001  10:00  001   00:01:00  103   0491xxxxxx   0:08'
+```
+
+`SmdrClient`'s own debug log already uses it.
+
 `SmdrClient` reconnects by itself, waiting 5 seconds at first and doubling up to 5 minutes. The wait starts again from 5 seconds once a line arrives or the connection has stayed up for a minute, so a phone system that accepts and drops the connection straight away isn't hammered. `on_state(connected)` is called when the connection comes and goes, and `last_error` says why it last dropped.
 
 To check an address and port before you start the client, for example in a setup form:
@@ -78,7 +94,7 @@ await async_probe("192.168.1.10", 4001)  # raises OSError or TimeoutError if it 
 
 ## Live calls (FreePBX)
 
-In FreePBX, **Settings > Asterisk Manager Users > Add Manager**: permit your address, and give it at least read `call` and `system`, and write `system` for do-not-disturb. Write `call` is optional: it lets `set_dnd` also set FreePBX's do-not-disturb hint, so phone lamps follow. Pass `ssl=` (an `ssl.SSLContext`) to use the manager's TLS port, usually 5039.
+In FreePBX, **Settings > Asterisk Manager Users > Add Manager**: permit your address, and give it at least read `call` and `system`, and write `system` for do-not-disturb. Write `call` is optional: it lets `set_dnd` also set FreePBX's do-not-disturb hint, so phone lamps follow. Pass `ssl=` (an `ssl.SSLContext`) to `AmiClient` or `async_test_login` to use the manager's TLS port, usually 5039. Without it the login and every call go over the network in plain text, so use plain 5038 only on a network you trust.
 
 ```python
 from aionecpbx import AmiClient, LiveCall
@@ -100,7 +116,7 @@ To hear when do-not-disturb changes anywhere else, such as *76 on a phone, pass 
 client = AmiClient(..., on_change, on_dnd=lambda extension, on: print(extension, on))
 ```
 
-A rejected login stops the client rather than retrying, so it can't lock the manager user out. To hear about it, pass `on_auth_failed`, which is called once with FreePBX's message, for example to ask the user for a new secret. The `auth_failed` property stays true until you make a new client:
+A rejected login is tried once more after 60 seconds, in case FreePBX was reloading its manager settings. If that fails too, the client stops rather than retrying, so it can't lock the manager user out. To hear about it, pass `on_auth_failed`, which is called once with FreePBX's message, for example to ask the user for a new secret. The `auth_failed` property stays true until you make a new client:
 
 ```python
 def on_auth_failed(message: str) -> None:
@@ -116,6 +132,10 @@ client = AmiClient(
     on_auth_failed=on_auth_failed,
 )
 ```
+
+The client sends a `Ping` every 60 seconds and turns on TCP keepalive. If FreePBX stops answering without closing the connection, `connected` goes false and the client reconnects by itself, waiting 5 seconds at first and up to 5 minutes.
+
+Only incoming calls are reported. A call dialled from one of FreePBX's own phones (a `PJSIP/`, `SIP/` or `IAX2/` channel in context `from-internal`) is skipped. A `Local/` channel in `from-internal` still counts: that's FreePBX ringing a phone for someone else, such as a transfer or ring group, and it carries the real caller.
 
 `async_test_login()` checks a login once. A call still ringing after 10 minutes (`RINGING_MAX_AGE`) is treated as ended, in case FreePBX's Hangup event was missed.
 
