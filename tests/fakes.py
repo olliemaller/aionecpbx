@@ -64,6 +64,9 @@ class FakeAmi:
         self.writers: list[asyncio.StreamWriter] = []
         self.logged_in = asyncio.Event()
         self.db: dict[str, str] = {}
+        self.actions: list[dict[str, str]] = []
+        self.answer_pings = True
+        self.dbdel_error: str | None = None
         self.server: asyncio.Server | None = None
         self.port = 0
 
@@ -90,7 +93,14 @@ class FakeAmi:
     async def _action(self, msg: dict[str, str], writer: asyncio.StreamWriter) -> None:
         aid = msg.get("ActionID", "")
         action = msg.get("Action", "").lower()
-        if action == "login":
+        self.actions.append(msg)
+        if action == "ping" and not self.answer_pings:
+            return  # a FreePBX that vanished without closing the socket
+        if action == "dbdel" and self.dbdel_error:
+            writer.write(
+                f"Response: Error\r\nActionID: {aid}\r\nMessage: {self.dbdel_error}\r\n\r\n".encode()
+            )
+        elif action == "login":
             ok = msg.get("Secret") == self.secret
             reply = "Success" if ok else "Error"
             text = "Authentication accepted" if ok else "Authentication failed"

@@ -26,6 +26,7 @@ from .fakes import FakeAmi, wait_for
 def fast(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(ami_module, "_RECONNECT_MIN", 0.05)
     monkeypatch.setattr(ami_module, "_RECONNECT_MAX", 0.1)
+    monkeypatch.setattr(ami_module, "AUTH_RETRY", 0.05)
 
 
 @pytest.fixture
@@ -137,10 +138,10 @@ async def test_wrong_secret_stops_trying(fake: FakeAmi) -> None:
         "127.0.0.1", fake.port, "ha", "wrong", lambda _c, _w: None, None, failures.append
     )
     client.start()
-    await wait_for(lambda: client.last_error is not None)
+    await wait_for(lambda: client.auth_failed)
     assert client.last_error.startswith("login:")
-    assert client.auth_failed
     assert failures == ["Authentication failed"]
+    assert sum(a.get("Action") == "Login" for a in fake.actions) == 2  # tried once more
     await wait_for(lambda: client._task is not None and client._task.done())
     await client.stop()
 
@@ -238,3 +239,147 @@ async def test_ringing_call_expires_when_its_hangup_is_missed(
     await asyncio.sleep(0.2)
     assert len(client.active) == 1
     await client.stop()
+
+
+async def test_silent_freepbx_is_noticed_by_ping(
+    fake: FakeAmi, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A FreePBX that stops answering without closing the socket is noticed."""
+    monkeypatch.setattr(ami_module, "PING_INTERVAL", 0.05)
+    monkeypatch.setattr(ami_module, "_TIMEOUT", 0.1)
+    states: list[bool] = []
+    client = AmiClient("127.0.0.1", fake.port, "ha", "s3cret", lambda _c, _w: None, states.append)
+    client.start()
+    await wait_for(lambda: client.connected)
+    await wait_for(lambda: any(a.get("Action") == "Ping" for a in fake.actions))
+    fake.answer_pings = False
+    await wait_for(lambda: states[:2] == [True, False])
+    fake.answer_pings = True
+    await wait_for(lambda: client.connected)
+    await client.stop()
+
+
+async def test_outgoing_call_from_an_extension_is_not_ringing(fake: FakeAmi) -> None:
+    """A phone dialling out starts its own channel in state Ring too."""
+    changes: list[str] = []
+    client = AmiClient(
+        "127.0.0.1", fake.port, "ha", "s3cret", lambda _c, what: changes.append(what)
+    )
+    client.start()
+    await wait_for(lambda: client.connected)
+    await fake.event(
+        Event="Newchannel",
+        Channel="PJSIP/101-00000001",
+        Uniqueid="10",
+        Linkedid="10",
+        ChannelStateDesc="Ring",
+        Context="from-internal",
+        CallerIDNum="101",
+        Exten="0400000000",
+    )
+    await fake.event(
+        Event="Newchannel",
+        Channel="PJSIP/trunk-00000002",
+        Uniqueid="11",
+        Linkedid="10",
+        ChannelStateDesc="Down",
+        Context="from-trunk",
+    )
+    await fake.event(
+        Event="DialBegin",
+        Channel="PJSIP/101-00000001",
+        Uniqueid="10",
+        Linkedid="10",
+        Context="from-internal",
+        CallerIDNum="101",
+        DestUniqueid="11",
+        DestLinkedid="10",
+        DialString="0400000000@trunk",
+    )
+    await fake.event(Event="Newstate", Uniqueid="11", Linkedid="10", ChannelStateDesc="Ringing")
+    await fake.event(Event="Newstate", Uniqueid="11", Linkedid="10", ChannelStateDesc="Up")
+    await fake.event(Event="Hangup", Uniqueid="11", Linkedid="10")
+    await fake.event(Event="Hangup", Uniqueid="10", Linkedid="10")
+    # An incoming call afterwards is still followed.
+    await fake.event(
+        Event="Newchannel",
+        Uniqueid="20",
+        Linkedid="20",
+        ChannelStateDesc="Ring",
+        Context="from-trunk",
+        CallerIDNum="0400000000",
+    )
+    await wait_for(lambda: len(client.ringing) == 1)
+    assert changes == [LIVE_RINGING]
+    assert client.ringing[0].uniqueid == "20"
+    await client.stop()
+
+
+async def test_dnd_also_sets_the_freepbx_hint(fake: FakeAmi) -> None:
+    client = AmiClient("127.0.0.1", fake.port, "ha", "s3cret", lambda _c, _w: None)
+    client.start()
+    await wait_for(lambda: client.connected)
+    await client.set_dnd("103", True)
+    await client.set_dnd("103", False)
+    hints = [(a["Variable"], a["Value"]) for a in fake.actions if a.get("Action") == "Setvar"]
+    assert hints == [
+        ("DEVICE_STATE(Custom:DND103)", "BUSY"),
+        ("DEVICE_STATE(Custom:DND103)", "NOT_INUSE"),
+    ]
+    await client.stop()
+
+
+async def test_dnd_off_reports_a_refusal(fake: FakeAmi) -> None:
+    client = AmiClient("127.0.0.1", fake.port, "ha", "s3cret", lambda _c, _w: None)
+    client.start()
+    await wait_for(lambda: client.connected)
+    fake.dbdel_error = "Database entry not found"
+    await client.set_dnd("103", False)  # already off: fine
+    fake.dbdel_error = "Permission denied"
+    with pytest.raises(ConnectionError, match="Permission denied"):
+        await client.set_dnd("103", False)
+    await client.stop()
+
+
+async def test_no_actions_before_login(fake: FakeAmi) -> None:
+    client = AmiClient("127.0.0.1", fake.port, "ha", "s3cret", lambda _c, _w: None)
+    client._writer = object()  # type: ignore[assignment]  # socket open, login not done
+    with pytest.raises(ConnectionError):
+        await client.action("DBGet", Family="DND", Key="101")
+
+
+async def test_login_rejection_is_retried_once(
+    fake: FakeAmi, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    failures: list[str] = []
+    fake.secret = "other"  # e.g. FreePBX reloading manager.conf
+    client = AmiClient(
+        "127.0.0.1", fake.port, "ha", "s3cret", lambda _c, _w: None, None, failures.append
+    )
+    client.start()
+    await wait_for(lambda: client.last_error is not None)
+    fake.secret = "s3cret"
+    await wait_for(lambda: client.connected)
+    assert failures == []
+    assert not client.auth_failed
+    await client.stop()
+
+
+async def test_tls_context_is_passed_on(monkeypatch: pytest.MonkeyPatch) -> None:
+    import ssl
+
+    seen: list[object] = []
+
+    async def fake_open(*_args: object, **kwargs: object) -> None:
+        seen.append(kwargs.get("ssl"))
+        raise OSError("refused")
+
+    monkeypatch.setattr(asyncio, "open_connection", fake_open)
+    context = ssl.create_default_context()
+    with pytest.raises(OSError):
+        await async_test_login("127.0.0.1", 5039, "ha", "s3cret", ssl=context)
+    client = AmiClient("127.0.0.1", 5039, "ha", "s3cret", lambda _c, _w: None, ssl=context)
+    client.start()
+    await wait_for(lambda: len(seen) == 2)
+    await client.stop()
+    assert seen == [context, context]

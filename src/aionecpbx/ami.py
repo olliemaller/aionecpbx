@@ -9,7 +9,8 @@ off per extension.
 
 FreePBX: Settings > Asterisk Manager Users > Add Manager. Allow this Home
 Assistant's address under "Permit", and give it at least read "call" and
-"system" and write "system" (for do-not-disturb).
+"system" and write "system" (for do-not-disturb). Write "call" is optional: it
+lets the client set FreePBX's do-not-disturb hint, so phone lamps follow.
 """
 
 from __future__ import annotations
@@ -20,7 +21,10 @@ import contextlib
 from dataclasses import dataclass, field
 import itertools
 import logging
+import ssl as ssl_module
 import time
+
+from .client import _enable_keepalive
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -28,6 +32,15 @@ DEFAULT_AMI_PORT = 5038
 _RECONNECT_MIN = 5
 _RECONNECT_MAX = 300
 _TIMEOUT = 10
+#: Seconds between keepalive Pings; a Ping not answered within ``_TIMEOUT``
+#: drops the connection and the client reconnects.
+PING_INTERVAL = 60
+#: A rejected login is tried once more after this many seconds (FreePBX may be
+#: reloading manager.conf) before the client gives up and asks for new details.
+AUTH_RETRY = 60
+#: Channels in this context are FreePBX's own phones dialling: their calls are
+#: going out (or internal), not coming in.
+OUTBOUND_CONTEXTS = frozenset({"from-internal"})
 #: A call still ringing after this many seconds is dropped: its Hangup was missed.
 RINGING_MAX_AGE = 600
 
@@ -89,6 +102,8 @@ class AmiClient:
         on_state: Callable[[bool], None] | None = None,
         on_auth_failed: Callable[[str], None] | None = None,
         on_dnd: Callable[[str, bool], None] | None = None,
+        *,
+        ssl: ssl_module.SSLContext | None = None,
     ) -> None:
         self.host = host
         self.port = port
@@ -98,6 +113,7 @@ class AmiClient:
         self._on_state = on_state
         self._on_auth_failed = on_auth_failed
         self._on_dnd = on_dnd
+        self._ssl = ssl
         self.calls: dict[str, LiveCall] = {}
         self.connected = False
         self.last_error: str | None = None
@@ -106,6 +122,8 @@ class AmiClient:
         self._ids = itertools.count(1)
         self._pending: dict[str, asyncio.Future[dict[str, str]]] = {}
         self._auth_failed = False
+        self._auth_retried = False
+        self._outgoing: set[str] = set()  # Linkedids of calls a phone here made
         self._expiry: dict[str, asyncio.TimerHandle] = {}
 
     # ── lifecycle ──────────────────────────────────────────────────────────
@@ -154,11 +172,15 @@ class AmiClient:
         delay = _RECONNECT_MIN
         while not self._auth_failed:
             try:
-                reader, self._writer = await asyncio.wait_for(
-                    asyncio.open_connection(self.host, self.port), _TIMEOUT
+                reader, writer = await asyncio.wait_for(
+                    asyncio.open_connection(self.host, self.port, ssl=self._ssl), _TIMEOUT
                 )
+                self._writer = writer
+                _enable_keepalive(writer)
                 await asyncio.wait_for(reader.readline(), _TIMEOUT)  # banner
-                reader_task = asyncio.get_running_loop().create_task(self._read(reader))
+                loop = asyncio.get_running_loop()
+                reader_task = loop.create_task(self._read(reader))
+                pinger: asyncio.Task[None] | None = None
                 try:
                     reply = await self.action(
                         "Login", Username=self._username, Secret=self._secret, Events="call,system"
@@ -167,19 +189,36 @@ class AmiClient:
                         raise AmiAuthError(reply.get("Message", "login rejected"))
                     _LOGGER.info("Connected to Asterisk manager at %s:%s", self.host, self.port)
                     self.last_error = None
+                    self._auth_retried = False
                     self._set_connected(True)
                     delay = _RECONNECT_MIN
-                    await reader_task
+                    pinger = loop.create_task(self._ping())
+                    done, _ = await asyncio.wait(
+                        (reader_task, pinger), return_when=asyncio.FIRST_COMPLETED
+                    )
+                    for finished in done:
+                        finished.result()  # raises why the connection ended
                 finally:
-                    reader_task.cancel()
-                    with contextlib.suppress(asyncio.CancelledError, Exception):
-                        await reader_task
+                    for task in (reader_task, pinger):
+                        if task is not None:
+                            task.cancel()
+                            with contextlib.suppress(asyncio.CancelledError, Exception):
+                                await task
             except AmiAuthError as err:
                 self.last_error = f"login: {err}"
-                self._auth_failed = True  # don't hammer FreePBX with a wrong password
-                _LOGGER.error("Asterisk manager login rejected: %s", err)
-                if self._on_auth_failed:
-                    self._notify(self._on_auth_failed, str(err))
+                if self._auth_retried:
+                    self._auth_failed = True  # don't hammer FreePBX with a wrong password
+                    _LOGGER.error("Asterisk manager login rejected: %s", err)
+                    if self._on_auth_failed:
+                        self._notify(self._on_auth_failed, str(err))
+                else:
+                    self._auth_retried = True
+                    delay = AUTH_RETRY
+                    _LOGGER.warning(
+                        "Asterisk manager login rejected (%s); trying once more in %s s",
+                        err,
+                        AUTH_RETRY,
+                    )
             except (OSError, TimeoutError, ConnectionError, asyncio.IncompleteReadError) as err:
                 self.last_error = f"connect: {err}"
                 _LOGGER.debug("AMI %s:%s: %s", self.host, self.port, err)
@@ -197,11 +236,18 @@ class AmiClient:
             await asyncio.sleep(delay)
             delay = min(delay * 2, _RECONNECT_MAX)
 
+    async def _ping(self) -> None:
+        """Ping every ``PING_INTERVAL``: a FreePBX that vanished without closing
+        the socket would otherwise look connected for ever."""
+        while True:
+            await asyncio.sleep(PING_INTERVAL)
+            await self.action("Ping")
+
     # ── protocol ───────────────────────────────────────────────────────────
 
     async def action(self, name: str, **fields: str) -> dict[str, str]:
-        """Send an action and wait for its response."""
-        if self._writer is None:
+        """Send an action and wait for its response. Only Login is sent before login."""
+        if self._writer is None or (not self.connected and name != "Login"):
             raise ConnectionError("not connected to the Asterisk manager")
         fields = {key: _field(value) for key, value in fields.items()}
         action_id = f"ha{next(self._ids)}"
@@ -257,11 +303,18 @@ class AmiClient:
         uid = msg.get("Linkedid") or msg.get("Uniqueid")
         if not uid:
             return
+        if uid in self._outgoing:
+            if event == "Hangup" and msg.get("Uniqueid") == uid:
+                self._outgoing.discard(uid)
+            return
         call = self.calls.get(uid)
         if event in ("Newchannel", "DialBegin") or (event == "Newstate" and call is None):
             if call is None:
                 if event == "Newchannel" and msg.get("ChannelStateDesc") not in ("Ring", "Ringing"):
                     return  # an outgoing leg or a local channel, not a call coming in
+                if msg.get("Context") in OUTBOUND_CONTEXTS:
+                    self._outgoing.add(uid)  # a phone here dialling, not a call coming in
+                    return
                 call = self.calls[uid] = LiveCall(uid)
                 self._expiry[uid] = asyncio.get_running_loop().call_later(
                     RINGING_MAX_AGE, self._expire, uid
@@ -320,6 +373,7 @@ class AmiClient:
             self._notify(self._on_change, call, LIVE_ENDED)
 
     def _end_all(self) -> None:
+        self._outgoing.clear()
         for uid in list(self._expiry):
             self._cancel_expiry(uid)
         for uid in list(self.calls):
@@ -349,19 +403,35 @@ class AmiClient:
         return reply.get("Val", reply.get("Value", "")).upper() == "YES"
 
     async def set_dnd(self, extension: str, on: bool) -> None:
+        """Set DND in AstDB and FreePBX's ``Custom:DND<ext>`` hint, as *76 does,
+        so phone lamps follow and FreePBX reports the change back."""
         if on:
             reply = await self.action("DBPut", Family="DND", Key=extension, Val="YES")
         else:
             reply = await self.action("DBDel", Family="DND", Key=extension)
-        if reply.get("Response", "").lower() == "error" and on:
-            raise ConnectionError(reply.get("Message", "FreePBX refused"))
+        message = reply.get("Message", "FreePBX refused")
+        # Deleting a key that isn't there means DND was already off.
+        if reply.get("Response", "").lower() == "error" and (on or "not found" not in message):
+            raise ConnectionError(message)
+        await self.action(
+            "Setvar",
+            Variable=f"DEVICE_STATE(Custom:DND{extension})",
+            Value="BUSY" if on else "NOT_INUSE",
+        )
 
 
-async def async_test_login(host: str, port: int, username: str, secret: str) -> None:
+async def async_test_login(
+    host: str,
+    port: int,
+    username: str,
+    secret: str,
+    *,
+    ssl: ssl_module.SSLContext | None = None,
+) -> None:
     """Log in once and out again. Raises OSError/TimeoutError or AmiAuthError."""
     if any(ch in username + secret for ch in "\r\n"):
         raise AmiAuthError("line breaks are not allowed in the user name or password")
-    reader, writer = await asyncio.wait_for(asyncio.open_connection(host, port), _TIMEOUT)
+    reader, writer = await asyncio.wait_for(asyncio.open_connection(host, port, ssl=ssl), _TIMEOUT)
     try:
         await asyncio.wait_for(reader.readline(), _TIMEOUT)  # banner
         login = f"Action: Login\r\nUsername: {username}\r\nSecret: {secret}\r\n"
