@@ -269,10 +269,10 @@ def test_header_word_inside_a_call_is_not_a_header(name: str) -> None:
 
 
 def test_masked_number_needs_a_unique_phonebook_match() -> None:
-    book = {"0412000001": "Alex", "0412000002": "Sam", "0499000000": "Jordan"}
-    assert lookup_name("0412XXXXXX", book) is None  # two entries share the prefix
-    assert lookup_name("0499XXXXXX", book) == "Jordan"
-    assert lookup_name("0412000001", book) == "Alex"
+    book = {"0491570156": "Alex", "0491570157": "Sam", "0491570006": "Jordan"}
+    assert lookup_name("049157015X", book) is None  # two entries share the prefix
+    assert lookup_name("04915700XX", book) == "Jordan"
+    assert lookup_name("0491570156", book) == "Alex"
 
 
 def test_start_time_with_seconds_is_not_the_duration() -> None:
