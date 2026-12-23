@@ -109,6 +109,19 @@ def test_time_after_now_without_date_is_yesterday() -> None:
     assert rec.start == datetime(2026, 11, 9, 23, 58)
 
 
+def test_call_just_after_midnight_when_the_phone_system_clock_is_ahead() -> None:
+    """The phone system's clock is a few minutes ahead, so its call is already tomorrow's."""
+    line = "OG 0003  00:01  001   00:00:30  101   0400000000"
+    rec = parse_line(line, now=datetime(2026, 11, 9, 23, 58))
+    assert rec is not None
+    assert rec.start == datetime(2026, 11, 10, 0, 1)
+    # The same at New Year, with a date but no year.
+    line = "OG 0003  00:01 01/01  001   00:00:30  101   0400000000"
+    rec = parse_line(line, now=datetime(2026, 12, 31, 23, 58))
+    assert rec is not None
+    assert rec.start == datetime(2027, 1, 1, 0, 1)
+
+
 def test_internal_call_without_number() -> None:
     line = "IT 0004  12:00        00:00:30  101   103"
     rec = parse_line(line, extensions=EXTS, now=NOW)

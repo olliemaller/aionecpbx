@@ -214,8 +214,12 @@ def parse_line(
             work = work[: dt.start()] + " " + work[dt.end() :]
     if call_time is not None:
         when = datetime.combine(call_date or now.date(), call_time, tzinfo=now.tzinfo)
-        if call_date is None and when > now + timedelta(minutes=5):
-            when -= timedelta(days=1)  # call started before midnight
+        if call_date is None:
+            soon = now + timedelta(minutes=5)
+            if when > soon:
+                when -= timedelta(days=1)  # call started before midnight
+            elif when + timedelta(days=1) <= soon:
+                when += timedelta(days=1)  # the PBX's clock is ahead and already past midnight
         rec.start = when
 
     # Ring time (M:SS), usually after the number on incoming calls.
@@ -282,12 +286,12 @@ def _pick_date(
     ``auto`` settles it when one number is over 12; otherwise it takes the
     reading closest to now that isn't in the future, because a call record is
     printed when the call ends. A date with no year that would be more than a
-    day ahead is from last year.
+    day ahead is from last year; just before New Year, 1 January is next year's.
     """
     if year_text:
         years = [int(year_text) + (2000 if len(year_text) <= 2 else 0)]
     else:
-        years = [now.year, now.year - 1]
+        years = [now.year + 1, now.year, now.year - 1]
     if order == DATE_DMY:
         pairs = [(first, second)]
     elif order == DATE_MDY:
