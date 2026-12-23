@@ -67,6 +67,7 @@ class FakeAmi:
         self.actions: list[dict[str, str]] = []
         self.answer_pings = True
         self.dbdel_error: str | None = None
+        self.dbget_error: str | None = None
         self.server: asyncio.Server | None = None
         self.port = 0
 
@@ -99,6 +100,10 @@ class FakeAmi:
         if action == "dbdel" and self.dbdel_error:
             writer.write(
                 f"Response: Error\r\nActionID: {aid}\r\nMessage: {self.dbdel_error}\r\n\r\n".encode()
+            )
+        elif action == "dbget" and self.dbget_error:
+            writer.write(
+                f"Response: Error\r\nActionID: {aid}\r\nMessage: {self.dbget_error}\r\n\r\n".encode()
             )
         elif action == "login":
             ok = msg.get("Secret") == self.secret

@@ -341,6 +341,17 @@ async def test_dnd_off_reports_a_refusal(fake: FakeAmi) -> None:
     await client.stop()
 
 
+async def test_get_dnd_reports_a_refusal(fake: FakeAmi) -> None:
+    client = AmiClient("127.0.0.1", fake.port, "ha", "s3cret", lambda *a: None)
+    client.start()
+    await wait_for(lambda: client.connected)
+    assert await client.get_dnd("103") is False  # "Database entry not found" means off
+    fake.dbget_error = "Permission denied"
+    with pytest.raises(ConnectionError, match="Permission denied"):
+        await client.get_dnd("103")
+    await client.stop()
+
+
 async def test_no_actions_before_login(fake: FakeAmi) -> None:
     client = AmiClient("127.0.0.1", fake.port, "ha", "s3cret", lambda _c, _w: None)
     client._writer = object()  # type: ignore[assignment]  # socket open, login not done

@@ -406,7 +406,12 @@ class AmiClient:
     # ── do not disturb (FreePBX keeps it in AstDB: DND/<ext> = YES) ────────
 
     async def get_dnd(self, extension: str) -> bool:
+        """True when DND is on. Raises ConnectionError when FreePBX won't say."""
         reply = await self.action("DBGet", Family="DND", Key=extension)
+        message = reply.get("Message", "FreePBX refused")
+        # No key in AstDB means DND is off.
+        if reply.get("Response", "").lower() == "error" and "not found" not in message:
+            raise ConnectionError(message)
         return reply.get("Val", reply.get("Value", "")).upper() == "YES"
 
     async def set_dnd(self, extension: str, on: bool) -> None:
