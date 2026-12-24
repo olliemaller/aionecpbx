@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.3.1
 
 - AMI: `get_dnd` raises `ConnectionError` when FreePBX refuses the request (for
   example when the manager user lacks `system` access) instead of returning
